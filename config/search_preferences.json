@@ -1,0 +1,71 @@
+﻿{
+    "roles":  [
+                  "AI Engineer",
+                  "Generative AI Engineer",
+                  "Machine Learning Engineer",
+                  "AI Agent Developer",
+                  "Python Developer",
+                  "Backend Engineer",
+                  "Software Engineer",
+                  "Full-Stack Engineer",
+                  "Forward Deployed Engineer",
+                  "Data Engineer",
+                  "Data Scientist",
+                  "Applied AI Engineer",
+                  "LLM Engineer",
+                  "RAG Engineer"
+              ],
+    "locations":  [
+                      "Bengaluru",
+                      "Chennai",
+                      "Remote India"
+                  ],
+    "additional_locations":  [
+
+                             ],
+    "employment_types":  [
+                             "full_time",
+                             "internship",
+                             "contract"
+                         ],
+    "experience_levels":  [
+                              "fresher",
+                              "entry-level",
+                              "0-1 years",
+                              "0-2 years",
+                              "0-3 years"
+                          ],
+    "skills":  [
+                   "Python",
+                   "SQL",
+                   "JavaScript",
+                   "TypeScript",
+                   "React",
+                   "FastAPI",
+                   "REST APIs",
+                   "Machine Learning",
+                   "Deep Learning",
+                   "PyTorch",
+                   "TensorFlow",
+                   "LLMs",
+                   "RAG",
+                   "AI Agents",
+                   "LangChain",
+                   "LangGraph",
+                   "FAISS",
+                   "Whisper",
+                   "Docker",
+                   "Git"
+               ],
+    "posted_within_hours":  72,
+    "posted_within_days":  3,
+    "page_size":  10,
+    "max_pages":  1,
+    "detail_concurrency":  2,
+    "detail_refresh_hours":  72,
+    "seniority":  [
+                      "intern",
+                      "junior"
+                  ]
+}
+

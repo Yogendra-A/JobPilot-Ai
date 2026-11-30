@@ -1,0 +1,9 @@
+﻿{
+  "version": "1",
+  "weights": {"skills": 35, "projects": 25, "experience": 20, "role": 15, "preferred": 5},
+  "vacancy_fresh_days": 3,
+  "paid_internships_only": true,
+  "skill_terms": ["Python", "Java", "JavaScript", "TypeScript", "SQL", "C++", "C#", "Go", "Rust", "Bash", "HTML", "CSS", "React", "Next.js", "Node.js", "Django", "Flask", "FastAPI", "Spring Boot", "REST APIs", "GraphQL", "PostgreSQL", "MySQL", "SQLite", "MongoDB", "Redis", "AWS", "Azure", "GCP", "Docker", "Kubernetes", "Git", "Linux", "pytest", "CI/CD", "NumPy", "Pandas", "PyTorch", "TensorFlow", "Keras", "Scikit-learn", "Machine Learning", "Deep Learning", "Computer Vision", "CNNs", "Vision Transformers", "Object Detection", "Segmentation", "NLP", "LLMs", "RAG", "Generative AI", "LangChain", "LangGraph", "LlamaIndex", "FAISS", "MCP", "SSE", "OpenCV", "MediaPipe", "Whisper", "Hugging Face", "Spark", "Airflow", "dbt", "Tableau", "Power BI"],
+  "related_skills": {"TensorFlow": ["PyTorch", "Keras"], "AWS": ["Azure", "GCP"], "FastAPI": ["Django", "Flask"], "PostgreSQL": ["MySQL", "SQLite"], "React": ["Next.js"]},
+  "role_groups": {"ai_ml": ["AI Engineer", "Generative AI Engineer", "Machine Learning Engineer", "Applied AI Engineer", "LLM Engineer", "AI Agent Developer", "RAG Engineer", "Data Scientist"], "software": ["Python Developer", "Backend Engineer", "Software Engineer", "Full-Stack Engineer", "Full Stack Engineer", "Data Engineer"], "forward_deployed": ["Forward Deployed Engineer"]}
+}

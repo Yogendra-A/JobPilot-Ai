@@ -1,0 +1,111 @@
+﻿"""Immutable initial JobPilot SQLite schema, shared by revision 0001 and current queries."""
+from sqlalchemy import JSON, Boolean, CheckConstraint, Column, Float, ForeignKey, Index, Integer, MetaData, String, Table, Text, UniqueConstraint
+
+metadata = MetaData()
+
+companies = Table(
+    "companies", metadata,
+    Column("id", Integer, primary_key=True),
+    Column("identity", String, unique=True, nullable=False),
+    Column("name", String, nullable=False),
+    Column("freehire_slug", String, unique=True),
+    Column("normalized_name", String, nullable=False, index=True),
+    Column("website", String),
+    Column("created_at", String, nullable=False),
+    Column("updated_at", String, nullable=False),
+)
+
+jobs = Table(
+    "jobs", metadata,
+    Column("id", Integer, primary_key=True),
+    Column("provider", String, nullable=False),
+    Column("freehire_slug", String, nullable=False),
+    Column("title", String),
+    Column("normalized_title", String, index=True),
+    Column("company_id", ForeignKey("companies.id"), index=True),
+    Column("original_location", String),
+    Column("countries", JSON(none_as_null=True)),
+    Column("cities", JSON(none_as_null=True)),
+    Column("normalized_location", String),
+    Column("work_mode", String, index=True),
+    Column("seniority", String, index=True),
+    Column("employment_type", String, index=True),
+    Column("role_category", String),
+    Column("skills", JSON(none_as_null=True)),
+    Column("salary_min", Float),
+    Column("salary_max", Float),
+    Column("salary_currency", String),
+    Column("salary_period", String),
+    Column("summary", Text),
+    Column("description", Text),
+    Column("mandatory_requirements", JSON(none_as_null=True)),
+    Column("preferred_requirements", JSON(none_as_null=True)),
+    Column("catalog_source", String, index=True),
+    Column("integration_source", String, nullable=False),
+    Column("freehire_url", String),
+    Column("application_url", String),
+    Column("application_platform", String),
+    Column("application_requirements", JSON(none_as_null=True)),
+    Column("posted_at", String, index=True),
+    Column("first_seen_at", String),
+    Column("last_seen_at", String),
+    Column("discovered_at", String, nullable=False, index=True),
+    Column("updated_at", String, nullable=False),
+    Column("details_fetched_at", String),
+    Column("vacancy_status", String, index=True),
+    Column("closed_at", String),
+    Column("reality", String, index=True),
+    Column("fake_freshness", Boolean, index=True),
+    Column("ghost_level", String, index=True),
+    Column("ghost_criteria", JSON(none_as_null=True)),
+    Column("vacancy_verified_at", String),
+    Column("review_flags", JSON(none_as_null=True)),
+    Column("canonical_application_url", String, index=True),
+    Column("content_fingerprint", String, index=True),
+    UniqueConstraint("provider", "freehire_slug", name="uq_jobs_provider_slug"),
+)
+
+search_runs = Table(
+    "search_runs", metadata,
+    Column("id", Integer, primary_key=True),
+    Column("started_at", String, nullable=False, index=True),
+    Column("completed_at", String),
+    Column("configuration", JSON, nullable=False),
+    Column("integration_source", String, nullable=False),
+    Column("status", String, nullable=False, index=True),
+    Column("total_reported", Integer),
+    Column("total_is_lower_bound", Boolean),
+    Column("retrieved", Integer, nullable=False, default=0),
+    Column("inserted", Integer, nullable=False, default=0),
+    Column("updated", Integer, nullable=False, default=0),
+    Column("duplicates", Integer, nullable=False, default=0),
+    Column("failed", Integer, nullable=False, default=0),
+    Column("excluded", Integer, nullable=False, default=0),
+    Column("ignored_params", JSON, nullable=False, default=list),
+    Column("queries", JSON, nullable=False, default=list),
+    Column("api_requests", Integer),
+    Column("duration_seconds", Float),
+    Column("error_summary", Text),
+    Column("capped", Boolean, nullable=False, default=False),
+    Column("vacancies_verified", Integer, nullable=False, default=0),
+    Column("request_failures", Integer, nullable=False, default=0),
+)
+
+discoveries = Table(
+    "job_discoveries", metadata,
+    Column("job_id", ForeignKey("jobs.id", ondelete="CASCADE"), primary_key=True),
+    Column("run_id", ForeignKey("search_runs.id", ondelete="CASCADE"), primary_key=True),
+    Column("discovered_at", String, nullable=False),
+    Column("query_indexes", JSON, nullable=False),
+)
+Index("ix_job_discoveries_run", discoveries.c.run_id)
+
+duplicate_candidates = Table(
+    "duplicate_candidates", metadata,
+    Column("job_id", ForeignKey("jobs.id", ondelete="CASCADE"), primary_key=True),
+    Column("other_job_id", ForeignKey("jobs.id", ondelete="CASCADE"), primary_key=True),
+    Column("reason", String, nullable=False),
+    Column("flagged_at", String, nullable=False),
+    CheckConstraint("job_id < other_job_id", name="ck_duplicate_candidates_order"),
+)
+Index("ix_duplicate_candidates_other", duplicate_candidates.c.other_job_id)

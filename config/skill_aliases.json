@@ -1,0 +1,12 @@
+﻿{
+  "JavaScript": ["JS", "Java Script"],
+  "TypeScript": ["TS", "Type Script"],
+  "React": ["React.js", "ReactJS"],
+  "REST APIs": ["REST API", "RESTful API", "RESTful APIs"],
+  "Scikit-learn": ["Scikit Learn", "sklearn"],
+  "PostgreSQL": ["Postgres"],
+  "Generative AI": ["Gen AI", "GenAI"],
+  "RAG": ["Retrieval Augmented Generation", "Retrieval-Augmented Generation"],
+  "LLMs": ["Large Language Models", "Large Language Model", "LLM"],
+  "SSE": ["Server-Sent Events", "Server Sent Events"]
+}
