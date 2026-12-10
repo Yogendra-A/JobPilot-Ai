@@ -20,6 +20,8 @@ from .tracker_api import router as tracker_router
 from .research_api import router as research_router
 
 from .automation_api import router as automation_router, lifespan
+from .discovery_api import router as discovery_router
+from .importers_api import router as importers_router
 
 app = FastAPI(title="JobPilot AI", lifespan=lifespan)
 app.include_router(router)
@@ -30,6 +32,8 @@ app.include_router(application_router)
 app.include_router(tracker_router)
 app.include_router(research_router)
 app.include_router(automation_router)
+app.include_router(discovery_router)
+app.include_router(importers_router)
 
 
 @app.middleware("http")
@@ -59,7 +63,7 @@ async def freehire_status() -> dict[str, object]:
 
 @app.exception_handler(RequestValidationError)
 async def validation_error(request: Request, error: RequestValidationError):
-    if request.url.path.startswith(("/api/resumes", "/api/profile", "/api/matches", "/api/recommendations", "/api/match-runs", "/api/dashboard", "/api/application-drafts", "/api/applications", "/api/research", "/api/automation", "/api/notifications")) or request.url.path.endswith(("/application-readiness", "/resume-suggestions")):
+    if request.url.path.startswith(("/api/resumes", "/api/profile", "/api/matches", "/api/recommendations", "/api/match-runs", "/api/dashboard", "/api/application-drafts", "/api/applications", "/api/research", "/api/automation", "/api/notifications", "/api/sources")) or request.url.path.endswith(("/application-readiness", "/resume-suggestions")):
         return JSONResponse({"detail": {"code": "invalid_input", "fields": [
             {"path": ".".join(map(str, item["loc"])), "type": item["type"]} for item in error.errors()
         ]}}, status_code=422, headers={"Cache-Control": "no-store"})
@@ -73,7 +77,7 @@ if (dist / "assets").is_dir():
 
 @app.get("/{path:path}", include_in_schema=False)
 def frontend(path: str):
-    if path and path.split("/", 1)[0] not in {"jobs", "recommendations", "review", "skipped", "resumes", "profile", "history", "settings", "applications", "tracker", "research", "automation", "notifications"}:
+    if path and path.split("/", 1)[0] not in {"jobs", "recommendations", "review", "skipped", "resumes", "profile", "history", "settings", "applications", "tracker", "research", "automation", "notifications", "discovery", "sources"}:
         raise HTTPException(404, "Not found.")
     if not (dist / "index.html").is_file():
         raise HTTPException(404, "Build the JobPilot dashboard or use the Vite development server.")

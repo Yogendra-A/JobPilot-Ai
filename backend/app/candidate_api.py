@@ -15,6 +15,7 @@ from starlette.responses import JSONResponse
 from .candidate_models import ResumeMetadata, ResumePatch
 from .candidate_store import CandidateError, CandidateStore
 from .config import PROJECT_ROOT
+from .discovery_policy import RestrictedPersistence
 from .jobs_api import Repository
 from .resume_parser import MAX_BYTES
 
@@ -36,6 +37,8 @@ class PrivateRoute(APIRoute):
             else:
                 try:
                     response = await handler(request)
+                except RestrictedPersistence as exc:
+                    response = JSONResponse({"detail": {"code": exc.code, "message": exc.message}}, status_code=422)
                 except CandidateError as exc:
                     detail = {"code": exc.code}
                     if exc.resume_id is not None:

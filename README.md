@@ -79,7 +79,7 @@ npm.cmd --prefix frontend run lint
 .\scripts\jobpilot.cmd build
 ~~~
 
-Publication verification passed **108 backend tests and 18 frontend tests**. CI uses isolated fixtures and does not use a personal Freehire grant. To reproduce the screenshots, run the isolated fixture server with a new run name, then run the browser capture from a second terminal:
+Release verification passed **188 backend tests and 21 frontend tests**. CI uses isolated fixtures and does not use a personal Freehire grant. To reproduce the screenshots, run the isolated fixture server with a new run name, then run the browser capture from a second terminal:
 
 ~~~powershell
 .\.venv\Scripts\python.exe -m backend.scripts.tracker_smoke_server --run PortfolioDemo
@@ -95,9 +95,20 @@ node frontend/scripts/portfolio-smoke.mjs
 - **frontend** contains the dashboard, lockfile and browser smoke scripts.
 - **docs** contains setup, architecture and operational guides.
 
+## Smart Job Source Importer
+
+Upload `.xlsx` or `.csv` company lists on the **Job Sources** (`/sources`) page to preview extracted company names, careers URLs, and ATS boards (`Greenhouse`, `Lever`, `Ashby`) with row-level provenance and duplicate detection. Discover active openings with SSRF-safe outbound HTTP, evidence-based vacancy verification, local eligibility matching, and explicit user-approved saving to the Application Tracker. HiringAnt remains manual-only and excluded from watchlist discovery.
+
 ## Privacy and limitations
 
 The dashboard binds to loopback. Private routes check origins and disable caching. SQLite, PDFs and backups remain local plaintext subject to filesystem permissions. OAuth grants, private candidate files, logs and reports are excluded from Git. [Security](docs/SECURITY.md) · [Backup and restore](docs/BACKUP_RESTORE.md)
 
-This is a local release candidate. Hosted OAuth works, while a live token refresh and a normal production scheduled cycle remain unobserved. Matching accuracy has no independent human benchmark. Automated named-recruiter discovery is unavailable. Application submission and outreach are user actions. Future priorities include independently reviewed eligibility labels, a naturally expired-grant test, and scheduled-cycle verification. [User guide](docs/USER_GUIDE.md) · [Final audit](docs/FINAL_AUDIT.md)
+This v1.0.0 release is a local-first workspace. Documented limitations:
+- Live OAuth refresh has not been naturally observed.
+- Unattended scheduled execution remains disabled and unverified.
+- HiringAnt is manual-only and transient.
+- Unsupported career portals may return unverified or inaccessible results.
+- Matching benchmark results do not guarantee perfect real-world accuracy.
+
+Application submission and outreach are explicit user actions. [User guide](docs/USER_GUIDE.md) · [Final audit](docs/FINAL_AUDIT.md) · [Release notes](docs/RELEASE_NOTES.md)
 

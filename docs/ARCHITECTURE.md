@@ -56,3 +56,7 @@ Automation shares the existing catalog, matching and tracker services. Keep sche
 ## Finalization
 
 See docs/FINAL_AUDIT.md for measured coverage and release limitations. Use Start-JobPilot.cmd for managed local startup and docs/BACKUP_RESTORE.md for verified database snapshots.
+
+## Smart Job Source Importer (Schema 0008)
+
+`backend/app/importers/` implements an extensible `SourceParser` protocol (`SpreadsheetParser` for formula-safe `.xlsx`/`.csv` extraction without executing formulas or macros), centralized SSRF/size/rate-limited outbound HTTP (`SafeHttpClient`), public ATS/portal discovery (`Greenhouse`, `Lever`, `Ashby`, JSON-LD `JobPosting`, and bounded Freehire MCP lookup), evidence-based vacancy verification, and explicit `Tracker` persistence (`schema_v8.py` / `0008_source_importer.py`).

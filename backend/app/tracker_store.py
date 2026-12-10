@@ -8,6 +8,7 @@ from sqlalchemy import Engine, func, insert, or_, select, update
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from .candidate_store import CandidateError
+from .discovery_policy import require_job_persistence
 from .job_normalization import folded, now_utc
 from .matching.domain import digest
 from .schema_v1 import companies, jobs
@@ -131,7 +132,9 @@ class Tracker:
                 "id", "company", "title", "description", "original_location", "work_mode", "employment_type", "role_category",
                 "application_url", "freehire_url", "catalog_source", "salary_min", "salary_max", "salary_currency", "salary_period",
             )}
+            require_job_persistence(listing)
         base = request.model_dump(include=set(ApplicationFields.model_fields), exclude_unset=True)
+        require_job_persistence(base)
         if catalog:
             defaults = {key: catalog[key] for key in ("company", "title", "work_mode", "employment_type", "role_category")}
             defaults["description"] = (catalog["description"] or "")[:20000] or None
@@ -161,6 +164,7 @@ class Tracker:
         }
 
     def create_in(self, db, values, allow_duplicate: bool = False):
+        require_job_persistence(values)
         if self.duplicate(db, values) and not allow_duplicate:
             raise CandidateError("possible_duplicate_application", 409)
         stamp = now_utc()
@@ -180,6 +184,7 @@ class Tracker:
 
     @staticmethod
     def submission_snapshot(db, values: dict) -> dict:
+        require_job_persistence(values)
         linked = []
         if values.get("id"):
             payloads = db.scalars(select(records.c.payload).where(
@@ -232,6 +237,7 @@ class Tracker:
             if any(value is None for value in direct.values()) or ("priority" in changed and changed["priority"] is None):
                 raise CandidateError("required_application_field", 422)
             details = {**row["details"], **{key: value for key, value in changed.items() if key in FIELDS}}
+            require_job_persistence(row, changed, details)
             key = identity({**row, **direct, **details})
             if key != row["identity"] and self.duplicate(db, {"identity": key}, app_id) and not request.allow_duplicate:
                 raise CandidateError("possible_duplicate_application", 409)

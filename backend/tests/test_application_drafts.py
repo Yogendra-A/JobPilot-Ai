@@ -2,17 +2,21 @@ import json
 from pathlib import Path
 
 from fastapi.testclient import TestClient
-from sqlalchemy import update
+import pytest
+from sqlalchemy import func, select, update
 
 from backend.app import application_api
 from backend.app.application_writer import DraftRequest, TemplateWriter, collect
 from backend.app.candidate_api import get_candidate_store
+from backend.app.discovery_policy import RestrictedPersistence
 from backend.app.main import app
 from backend.app.matching.domain import SkillLexicon, load_rules
 from backend.app.matching.evidence import Evidence
 from backend.app.matching.store import MatchStore
 from backend.app.schema_v1 import jobs
 from backend.app.schema_v2 import resume_blobs, resumes
+from backend.app.schema_v3 import match_assessments, match_runs
+from backend.app.schema_v4 import drafts, versions
 from backend.tests.test_matching import store  # noqa: F401
 
 
@@ -108,5 +112,27 @@ def test_draft_api_versions_staleness_privacy_and_exports(store, monkeypatch):  
         with store.engine.begin() as connection:
             connection.execute(update(jobs).where(jobs.c.id == 2).values(description="Changed description"))
         assert client.get(detail).json()["stale"]
+        tables = (drafts, versions, match_assessments, match_runs)
+        with store.engine.begin() as connection:
+            connection.execute(update(jobs).where(jobs.c.id == 2).values(
+                application_url="https://%68iringant.ai/jobs/fixture"))
+            counts = [connection.scalar(select(func.count()).select_from(table)) for table in tables]
+        before_files = set(application_api.EXPORT_ROOT.iterdir())
+        for method, path, body in (
+            ("POST", base + "/generate", payload),
+            ("PATCH", detail, {"version": 3, "text": "SYNTHETIC_DENIED_DRAFT_11I"}),
+            ("POST", detail + "/regenerate", {"version": 3}),
+            ("POST", detail + "/export", {"format": "md", "version": 3}),
+        ):
+            denied = client.request(method, path, json=body)
+            assert denied.status_code == 422 and denied.json()["detail"]["code"] == "restricted_provider_persistence"
+        matches = MatchStore(store)
+        with pytest.raises(RestrictedPersistence):
+            matches.evaluate(matches.job(2), matches._clock())
+        with pytest.raises(RestrictedPersistence):
+            matches.run([1, 2])
+        with store.engine.connect() as connection:
+            assert [connection.scalar(select(func.count()).select_from(table)) for table in tables] == counts
+        assert set(application_api.EXPORT_ROOT.iterdir()) == before_files
         assert client.delete(detail).status_code == 204
         assert client.get(detail).status_code == 404

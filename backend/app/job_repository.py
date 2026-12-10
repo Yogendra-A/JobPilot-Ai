@@ -7,6 +7,7 @@ from sqlalchemy import Engine, and_, case, delete, func, insert, literal, or_, s
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.engine import Connection
 
+from .discovery_policy import require_job_persistence
 from .job_normalization import folded, location_parts, now_utc, timestamp
 from .schema_v1 import companies, discoveries, duplicate_candidates, jobs, search_runs
 
@@ -116,6 +117,7 @@ class JobRepository:
     def save_discovery(
         self, run_id: int, slug: str, normalized: dict[str, Any], query_indexes: list[int], *, detail: bool,
     ) -> tuple[int, bool]:
+        require_job_persistence(normalized, {"slug": slug})
         now = now_utc()
         values = {key: value for key, value in normalized.items() if key in jobs.c and value is not None}
         if detail:

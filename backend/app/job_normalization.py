@@ -9,6 +9,8 @@ from datetime import datetime, timezone
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
+from .web_urls import parse_web_url
+
 CITY_ALIASES = {
     "bengaluru": ("bengaluru", "bangalore", "bengalore"),
     "chennai": ("chennai", "madras"),
@@ -113,17 +115,13 @@ def amount(value: object) -> int | float | None:
 
 
 def web_url(value: object) -> str | None:
-    if not isinstance(value, str) or not value.strip():
+    if not isinstance(value, str):
         return None
-    value = value.strip()
     try:
-        parsed = urlsplit(value)
-        if parsed.scheme in {"http", "https"} and parsed.hostname and not parsed.username and not parsed.password:
-            _ = parsed.port  # Reject malformed ports.
-            return value
+        parse_web_url(value)
     except ValueError:
-        pass
-    return None
+        return None
+    return value.strip(" ")
 
 
 def canonical_application(value: str | None) -> str | None:

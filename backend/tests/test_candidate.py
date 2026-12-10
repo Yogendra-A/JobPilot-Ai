@@ -82,7 +82,7 @@ def test_schema_and_catalog_tables_coexist(store):
     assert {"resumes", "resume_evidence", "resume_blobs", "candidate_profiles", "jobs"} <= set(inspect(store.engine).get_table_names())
     migrate(store.engine)
     with store.engine.connect() as connection:
-        assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "0007"
+        assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "0008"
 
 
 @pytest.mark.parametrize("filename", ["../resume.pdf", "..\\resume.pdf", "C:\\resume.pdf", "nested/name.pdf", "NUL.pdf", "a\x00.pdf", "hello.exe", ".pdf"])

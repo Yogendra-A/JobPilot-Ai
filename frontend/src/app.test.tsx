@@ -52,6 +52,75 @@ beforeEach(()=>{
   HTMLDialogElement.prototype.close=function(){this.removeAttribute('open')}
 })
 afterEach(()=>{cleanup();vi.unstubAllGlobals()})
+describe('Discovery Agents',()=>{
+  it('runs each provider or both on demand and clears temporary content',async()=>{
+    const temporary = {provider:'hiringant',provider_id:'fixture',title:'Temporary Engineer',company:'Fixture',location:'Chennai',
+      source_url:'https://example.test/job',application_url:null,vacancy_status:'unknown',possible_duplicates:[]}
+    const mock=renderAt('/discovery',(path,init)=>{
+      if(path==='/api/discovery/agents')return response([
+        {provider:'freehire',name:'Freehire',availability:'reachable',authentication:'existing_credentials',manual_search:true},
+        {provider:'hiringant',name:'HiringAnt',availability:'unchecked',authentication:'public',manual_search:true,
+          restriction:'Temporary results only. Persistent ingestion and scheduling are unavailable because provider permissions are unverified.'},
+      ])
+      if(path==='/api/discovery/search'){
+        const selected=JSON.parse(String(init?.body)).provider
+        const failed={provider:'freehire',status:'failed',count:0,duration_seconds:0.2,reported_total:null,has_more:null,
+          error:{code:'timeout',retry_after:null},jobs:[]}
+        const ok={provider:'hiringant',status:'succeeded',count:1,duration_seconds:0.1,reported_total:1,has_more:false,error:null,jobs:[temporary]}
+        return response({agents:selected==='both'?[failed,ok]:selected==='freehire'?[failed]:[ok]})
+      }
+      if(path==='/api/discovery/details')return response({job:temporary,description:'<script>Fixture</script>',assessment:{...assessment,eligibility:'NEEDS_REVIEW'}})
+    })
+    const both=await screen.findByRole('button',{name:'Run both'})
+    expect(await screen.findByText(/Persistent ingestion and scheduling are unavailable/)).toBeTruthy()
+    expect(screen.getByText(/No sign-in/)).toBeTruthy()
+    expect(mock.mock.calls.some(([path])=>path==='/api/discovery/search')).toBe(false)
+    fireEvent.click(screen.getByRole('button',{name:'Run Freehire'}))
+    expect(await screen.findByText('Timeout')).toBeTruthy()
+    await waitFor(()=>expect((both as HTMLButtonElement).disabled).toBe(false))
+    fireEvent.click(screen.getByRole('button',{name:'Run HiringAnt'}))
+    expect(await screen.findByText('Temporary Engineer')).toBeTruthy()
+    await waitFor(()=>expect((both as HTMLButtonElement).disabled).toBe(false))
+    fireEvent.click(both)
+    expect(await screen.findByText('Timeout')).toBeTruthy()
+    expect(screen.getByText('Temporary Engineer')).toBeTruthy()
+    const details=screen.getByRole('button',{name:'Details and local match'}) as HTMLButtonElement
+    await waitFor(()=>expect(details.disabled).toBe(false))
+    fireEvent.click(details)
+    const dialog=await screen.findByRole('dialog')
+    expect(within(dialog).getByText('<script>Fixture</script>')).toBeTruthy()
+    expect(dialog.querySelector('script')).toBeNull()
+    fireEvent.click(within(dialog).getByRole('button',{name:'Close dialog'}))
+    fireEvent.click(screen.getByRole('button',{name:'Clear results'}))
+    expect(screen.queryByText('Temporary Engineer')).toBeNull()
+    const searches=mock.mock.calls.filter(([path])=>path==='/api/discovery/search')
+    expect(searches.map(([,init])=>JSON.parse(String(init?.body)).provider)).toEqual(['freehire','hiringant','both'])
+    expect(searches.every(([,init])=>init?.cache==='no-store')).toBe(true)
+    expect(JSON.stringify([...Object.values(localStorage), ...Object.values(sessionStorage)])).not.toContain('Temporary Engineer')
+  })
+
+  it('aborts discovery on navigation and does not render a late result',async()=>{
+    let signal:AbortSignal|null|undefined
+    let finish:(value:Response)=>void=()=>undefined
+    const late = new Promise<Response>(resolve=>{finish=resolve})
+    const agent = {provider:'hiringant',name:'HiringAnt',availability:'unchecked',authentication:'public',manual_search:true}
+    renderAt('/discovery',(path,init)=>{
+      if(path==='/api/discovery/agents') return response([agent])
+      if(path==='/api/discovery/search'){signal=init?.signal;return late}
+    })
+    fireEvent.click(await screen.findByRole('button',{name:'Run HiringAnt'}))
+    await waitFor(()=>expect(signal?.aborted).toBe(false))
+    fireEvent.click(screen.getByRole('link',{name:'Search History'}))
+    await waitFor(()=>expect(signal?.aborted).toBe(true))
+    fireEvent.click(screen.getByRole('link',{name:'Discovery Agents'}))
+    await screen.findByRole('button',{name:'Run HiringAnt'})
+    finish(response({agents:[{provider:'hiringant',status:'succeeded',count:1,duration_seconds:0.1,reported_total:1,
+      error:null,jobs:[{provider:'hiringant',provider_id:'late',title:'SyntheticLateDiscoverySentinel',possible_duplicates:[]}]}]}))
+    await late
+    expect(screen.queryByText('SyntheticLateDiscoverySentinel')).toBeNull()
+    expect(JSON.stringify([...Object.values(localStorage), ...Object.values(sessionStorage)])).not.toContain('SyntheticLateDiscoverySentinel')
+  })
+})
 describe('JobPilot dashboard',()=>{
   it('renders backend-derived catalog and eligibility statistics',async()=>{
     renderAt('/')
@@ -257,5 +326,43 @@ describe('Automation',()=>{
     expect(await screen.findByText('1 unread local notifications')).toBeTruthy()
     fireEvent.click(screen.getByRole('button',{name:'Mark all as read'}))
     expect(await screen.findByText('0 unread local notifications')).toBeTruthy()
+  })
+})
+describe('Job Sources',()=>{
+  it('previews a CSV upload, imports to watchlist, discovers jobs and saves to Tracker',async()=>{
+    let watchlistItems:{id:number;company_name:string;company_type:string|null;locations:string[];notes:string|null;careers_url:string|null;direct_job_url:string|null;ats_provider:string|null;ats_board_token:string|null;active:boolean;last_checked_at:string|null}[]=[]
+    const requests=renderAt('/sources',(path,init)=>{
+      if(path==='/api/sources/watchlist')return response(watchlistItems)
+      if(path==='/api/sources/history')return response([])
+      if(path==='/api/sources/preview'&&init?.method==='POST'){
+        return response({
+          filename:'companies.csv',file_hash:'abc1234567890def',format:'csv',sheets_scanned:['csv'],errors:[],warnings:[],
+          rows:[{row_index:1,company_name:'Acme AI',company_type:'Product',locations:['Bengaluru'],notes:null,careers_url:'https://boards.greenhouse.io/acmeai',direct_job_url:null,ats_provider:'greenhouse',ats_board_token:'acmeai',recruiter_info:{},confidence:'high',duplicate:false,existing_watchlist_id:null,excluded:false,errors:[],warnings:[],provenance:{sheet:'csv',source_row:2}}],
+        })
+      }
+      if(path==='/api/sources/import'&&init?.method==='POST'){
+        watchlistItems=[{id:1,company_name:'Acme AI',company_type:'Product',locations:['Bengaluru'],notes:null,careers_url:'https://boards.greenhouse.io/acmeai',direct_job_url:null,ats_provider:'greenhouse',ats_board_token:'acmeai',active:true,last_checked_at:null}]
+        return response({import_id:1,inserted:1,updated:0,total:1})
+      }
+      if(path==='/api/sources/discover'&&init?.method==='POST'){
+        return response({id:10,status:'completed',progress:{total:1,completed:1,failed:0,current_company:null},results:{vacancies:[{id:'v1',watchlist_id:1,company_name:'Acme AI',title:'Python Engineer',location:'Bengaluru',description:'Freshers welcome',application_url:'https://boards.greenhouse.io/acmeai/jobs/1',source_url:'https://boards.greenhouse.io/acmeai/jobs/1',source_kind:'greenhouse',vacancy_status:'verified_active',evidence:['Greenhouse'],eligibility:'ELIGIBLE',disposition:'PRIORITIZE',score:90,band:'Excellent',duplicate_of_job_id:null,already_tracked:false}],company_statuses:[]},error_summary:null})
+      }
+      if(path==='/api/sources/discover/10'){
+        return response({id:10,status:'completed',progress:{total:1,completed:1,failed:0,current_company:null},results:{vacancies:[{id:'v1',watchlist_id:1,company_name:'Acme AI',title:'Python Engineer',location:'Bengaluru',description:'Freshers welcome',application_url:'https://boards.greenhouse.io/acmeai/jobs/1',source_url:'https://boards.greenhouse.io/acmeai/jobs/1',source_kind:'greenhouse',vacancy_status:'verified_active',evidence:['Greenhouse'],eligibility:'ELIGIBLE',disposition:'PRIORITIZE',score:90,band:'Excellent',duplicate_of_job_id:null,already_tracked:false}],company_statuses:[]},error_summary:null})
+      }
+      if(path==='/api/sources/track'&&init?.method==='POST')return response({job_id:42,application:{id:99,status:'SHORTLISTED'}})
+      return undefined
+    })
+    await screen.findByText('Smart Job Source Importer')
+    const fileInput=document.querySelector('input[type="file"]') as HTMLInputElement
+    const file=new File(['Company,Careers URL\nAcme AI,https://boards.greenhouse.io/acmeai\n'],'companies.csv',{type:'text/csv'})
+    fireEvent.change(fileInput,{target:{files:[file]}})
+    expect(await screen.findByText(/Preview: companies\.csv/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button',{name:/Import Selected/}))
+    expect(await screen.findByText('Acme AI')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button',{name:/Discover Active Jobs/}))
+    expect(await screen.findByText('Python Engineer')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button',{name:/Save to Tracker/}))
+    await waitFor(()=>expect(requests.mock.calls.some(([path,init])=>path==='/api/sources/track'&&init?.method==='POST')).toBe(true))
   })
 })

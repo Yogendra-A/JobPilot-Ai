@@ -2,10 +2,11 @@
 from datetime import date, datetime, timezone
 import re
 from typing import Annotated, Literal
-from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints, model_validator
+
+from .web_urls import parse_web_url
 
 Status = Literal["SHORTLISTED", "PREPARING", "APPLIED", "APPLICATION_ACKNOWLEDGED", "ASSESSMENT",
                  "INTERVIEW", "OFFER", "ACCEPTED", "REJECTED", "WITHDRAWN", "ON_HOLD", "NO_RESPONSE"]
@@ -20,11 +21,10 @@ TRACKER_ZONE = "Asia/Kolkata"
 
 
 def url(value: str) -> str:
-    parsed = urlsplit(value)
-    if (parsed.scheme.lower() not in {"http", "https"} or not parsed.hostname or parsed.username is not None
-            or re.search(r"[\s\x00-\x1f\\]", value)):
-        raise ValueError("Use an HTTP or HTTPS URL without credentials.")
-    _ = parsed.port
+    try:
+        parse_web_url(value)
+    except ValueError:
+        raise ValueError("Use a valid HTTP or HTTPS URL without credentials.") from None
     return value
 
 

@@ -9,9 +9,12 @@ import os
 import subprocess
 import time
 import webbrowser
+from collections.abc import AsyncGenerator
+from contextlib import aclosing
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from urllib.parse import parse_qs, urlsplit
+from weakref import WeakKeyDictionary, WeakValueDictionary
 
 import httpx
 from mcp.client.auth import OAuthClientProvider
@@ -34,9 +37,38 @@ class CredentialError(RuntimeError):
     """The local grant cannot be used."""
 
 
+_grant_locks = WeakKeyDictionary()
+_oauth_locks = WeakKeyDictionary()
+
+
+async def _grant_io(operation, *args, **kwargs):
+    """Wait for in-flight filesystem or DPAPI work before propagating cancellation."""
+    worker = asyncio.create_task(asyncio.to_thread(operation, *args, **kwargs))
+    try:
+        return await asyncio.shield(worker)
+    except asyncio.CancelledError:
+        while not worker.done():
+            try:
+                await asyncio.shield(worker)
+            except asyncio.CancelledError:
+                continue
+            except Exception:
+                break
+        if not worker.cancelled():
+            worker.exception()
+        raise
+
+
 class WindowsOAuthStorage:
     def __init__(self, path: Path) -> None:
         self.path = path
+
+    def _lock(self, registry=_grant_locks) -> asyncio.Lock:
+        locks = registry.setdefault(asyncio.get_running_loop(), WeakValueDictionary())
+        key = os.path.normcase(os.path.abspath(self.path))
+        if (lock := locks.get(key)) is None:
+            locks[key] = lock = asyncio.Lock()
+        return lock
 
     async def _crypt(self, value: bytes, operation: str) -> bytes:
         # Stdin/stdout are private pipes. DPAPI binds the ciphertext to this Windows user.
@@ -51,7 +83,7 @@ class WindowsOAuthStorage:
             raise CredentialError("OAuth credential storage requires Windows DPAPI.")
         powershell = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32/WindowsPowerShell/v1.0/powershell.exe"
         try:
-            result = await asyncio.to_thread(
+            result = await _grant_io(
                 subprocess.run,
                 [
                     str(powershell), "-NoProfile", "-NonInteractive",
@@ -66,9 +98,11 @@ class WindowsOAuthStorage:
 
     async def _read(self) -> dict:
         try:
-            if not self.path.exists():
+            try:
+                encrypted = await _grant_io(self.path.read_bytes)
+            except FileNotFoundError:
                 return {}
-            data = json.loads(await self._crypt(self.path.read_bytes(), "Unprotect"))
+            data = json.loads(await self._crypt(encrypted, "Unprotect"))
             if not isinstance(data, dict):
                 raise ValueError
             return data
@@ -77,6 +111,12 @@ class WindowsOAuthStorage:
 
     async def _write(self, data: dict) -> None:
         encrypted = await self._crypt(json.dumps(data).encode(), "Protect")
+        try:
+            await _grant_io(self._replace, encrypted)
+        except OSError:
+            raise CredentialError("JobPilot could not save its encrypted OAuth grant.") from None
+
+    def _replace(self, encrypted: bytes) -> None:
         temporary = None
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -84,14 +124,15 @@ class WindowsOAuthStorage:
                 temporary = Path(file.name)
                 file.write(encrypted)
             temporary.replace(self.path)
-        except OSError:
-            raise CredentialError("JobPilot could not save its encrypted OAuth grant.") from None
         finally:
             if temporary is not None:
                 temporary.unlink(missing_ok=True)
 
     async def get_tokens(self) -> OAuthToken | None:
-        data = await self._read()
+        return self._tokens(await self._read())
+
+    @staticmethod
+    def _tokens(data: dict) -> OAuthToken | None:
         if "tokens" not in data:
             return None
         try:
@@ -103,36 +144,94 @@ class WindowsOAuthStorage:
             raise CredentialError("JobPilot's saved OAuth token record is invalid.") from None
 
     async def set_tokens(self, tokens: OAuthToken) -> None:
-        data = await self._read()
-        if not tokens.refresh_token:
-            tokens.refresh_token = (data.get("tokens") or {}).get("refresh_token")
-        data["tokens"] = tokens.model_dump(mode="json")
-        data["expires_at"] = time.time() + tokens.expires_in if tokens.expires_in is not None else None
-        await self._write(data)
+        await self._save_tokens(tokens)
+
+    async def _save_tokens(self, tokens: OAuthToken, *, expected: dict | None = None) -> bool:
+        async with self._lock():
+            data = await self._read()
+            if expected is not None and data != expected:
+                return False
+            if not tokens.refresh_token:
+                tokens.refresh_token = (data.get("tokens") or {}).get("refresh_token")
+            data["tokens"] = tokens.model_dump(mode="json")
+            data["expires_at"] = time.time() + tokens.expires_in if tokens.expires_in is not None else None
+            await self._write(data)
+            return True
 
     async def get_client_info(self) -> OAuthClientInformationFull | None:
-        data = await self._read()
+        return self._client_info(await self._read())
+
+    @staticmethod
+    def _client_info(data: dict) -> OAuthClientInformationFull | None:
         try:
             return OAuthClientInformationFull.model_validate(data["client"]) if "client" in data else None
         except ValidationError:
             raise CredentialError("JobPilot's saved OAuth client registration is invalid.") from None
 
     async def set_client_info(self, client_info: OAuthClientInformationFull) -> None:
-        data = await self._read()
-        data["client"] = client_info.model_dump(mode="json")
-        await self._write(data)
+        async with self._lock():
+            data = await self._read()
+            data["client"] = client_info.model_dump(mode="json")
+            await self._write(data)
 
 
 class FreehireOAuthProvider(OAuthClientProvider):
+    async def _load_grant(self, storage: WindowsOAuthStorage) -> dict:
+        data = await storage._read()
+        tokens = storage._tokens(data)
+        client = storage._client_info(data)
+        if client != self.context.client_info or (tokens and self.context.oauth_metadata is None):
+            self._initialized = False
+        if not tokens or data.get("expires_at") is not None:
+            self.context.token_expiry_time = data.get("expires_at") if tokens else None
+        elif self.context.current_tokens != tokens:
+            # Older records can carry a relative lifetime without a timestamp.
+            self.context.update_token_expiry(tokens)
+            if tokens.expires_in == 0:
+                self.context.token_expiry_time = time.time() - 1
+        self.context.current_tokens = tokens
+        self.context.client_info = client
+        return data
+
+    async def _auth_flow(self, request: httpx.Request) -> AsyncGenerator[httpx.Request, httpx.Response]:
+        storage = self.context.storage
+        # The SDK's lock is per client. Coordinate its flow across clients
+        # sharing the grant, including the refresh decision and commit.
+        async with storage._lock(_oauth_locks):
+            self._grant_snapshot = await self._load_grant(storage)
+            try:
+                async with aclosing(super()._auth_flow(request)) as flow:
+                    outgoing = await anext(flow)
+                    while True:
+                        outgoing = await flow.asend((yield outgoing))
+            except StopAsyncIteration:
+                return
+            finally:
+                self._grant_snapshot = None
+
+    async def _handle_refresh_response(self, response: httpx.Response) -> bool:
+        if response.status_code != 200:
+            return await super()._handle_refresh_response(response)
+        try:
+            tokens = OAuthToken.model_validate_json(await response.aread())
+        except ValidationError:
+            return await super()._handle_refresh_response(response)
+        storage = self.context.storage
+        if await storage._save_tokens(tokens, expected=self._grant_snapshot):
+            self.context.current_tokens = tokens
+            self.context.update_token_expiry(tokens)
+        else:
+            await self._load_grant(storage)
+            if not self.context.is_token_valid():
+                raise CredentialError("The saved Freehire OAuth grant changed during refresh.")
+        return True
+
     async def _initialize(self) -> None:
-        # SDK 1.30 loads tokens without restoring expiry or discovery metadata.
-        await super()._initialize()
-        if not self.context.current_tokens:
-            return
+        # The coordinated flow loaded the persisted grant, including expiry.
         self._initialized = False
-        self.context.update_token_expiry(self.context.current_tokens)
-        if self.context.current_tokens.expires_in == 0:
-            self.context.token_expiry_time = time.time() - 1
+        if not self.context.current_tokens:
+            self._initialized = True
+            return
         async with httpx.AsyncClient(timeout=10) as client:
             response = await client.get(f"{ORIGIN}/.well-known/oauth-authorization-server")
             response.raise_for_status()

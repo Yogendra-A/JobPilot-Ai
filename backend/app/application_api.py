@@ -11,6 +11,7 @@ from sqlalchemy import delete, func, insert, select
 from .application_writer import DraftRequest, TemplateWriter, Writer, collect, fits
 from .candidate_api import PrivateRoute
 from .candidate_store import CandidateError
+from .discovery_policy import require_job_persistence
 from .config import PROJECT_ROOT
 from .job_normalization import now_utc
 from .matching.domain import SkillLexicon, digest
@@ -111,6 +112,7 @@ class ApplicationDrafts:
 
     def create(self, request: DraftRequest) -> dict:
         job = self.match.job(request.job_id)
+        require_job_persistence(job)
         values = self.prepared(job, request)
         with self.engine.begin() as connection:
             draft_id = connection.scalar(insert(drafts).values(job_id=request.job_id, created_at=now_utc()).returning(drafts.c.id))
@@ -122,6 +124,7 @@ class ApplicationDrafts:
         with self.engine.connect() as connection:
             previous = self.revision(connection, draft_id)
         job = self.match.job(previous["job_id"])
+        require_job_persistence(job)
         request = DraftRequest.model_validate(previous["settings"])
         if isinstance(change, Edit):
             if not fits(change.text, request):
@@ -298,6 +301,7 @@ def export(store: Applications, draft_id: int, request: Export):
         # Indent untrusted user and job text as a literal Markdown block.
         content = "# " + material.replace("_", " ").title() + "\n\n" + "\n".join("    " + line for line in content.splitlines())
     filename = f"job-{row['job_id']}-draft-{draft_id}-v{row['version']}-{uuid4().hex[:12]}.{request.format}"
+    require_job_persistence(store.match.job(row["job_id"]))
     save_export(content, filename)
     return {"filename": filename}
 

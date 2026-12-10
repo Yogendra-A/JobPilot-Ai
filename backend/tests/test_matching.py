@@ -122,7 +122,7 @@ def store():
 def test_storage_reuse_and_invalidation(store):
     assert {"match_runs", "match_assessments", "match_run_jobs"} <= set(inspect(store.engine).get_table_names())
     with store.engine.connect() as connection:
-        assert connection.scalar(text("select version_num from alembic_version")) == "0007"
+        assert connection.scalar(text("select version_num from alembic_version")) == "0008"
     assert MatchStore(store).run()["evaluated"] == 2
     assert MatchStore(store).run()["reused"] == 2
     assert MatchStore(store).stats()["assessment_versions"] == 2

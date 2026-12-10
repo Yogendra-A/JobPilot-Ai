@@ -9,6 +9,7 @@ from pydantic import ValidationError
 from sqlalchemy import select
 
 from .candidate_store import CandidateError
+from .discovery_policy import RestrictedPersistence, require_job_persistence
 from .matching.domain import digest
 from .schema_v5 import applications, events, records
 from .tracker_models import EMPLOYER, OPENING, TERMINAL, Create
@@ -177,7 +178,11 @@ def csv_plan(store: Tracker, db, content: str):
                     continue
                 values = {k: unshield(v) for k, v in row.items() if v.strip()}
                 try:
+                    require_job_persistence(values)
                     data = store.prepare(db, Create.model_validate(values | {"confirm_submission": True}))
+                except RestrictedPersistence as exc:
+                    plan.append({"row": row_number, "state": "invalid", "error": exc.message, "code": exc.code})
+                    continue
                 except ValidationError as exc:
                     fields = ", ".join(".".join(map(str, item["loc"])) for item in exc.errors(include_input=False))
                     plan.append({"row": row_number, "state": "invalid", "error": "Check " + fields})

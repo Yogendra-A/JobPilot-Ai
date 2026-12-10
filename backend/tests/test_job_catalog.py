@@ -44,7 +44,7 @@ def test_migration_company_duplicate_history_and_restart(catalog):
     repo, path = catalog
     revision = repo.engine.connect()
     try:
-        assert revision.scalar(text("select version_num from alembic_version")) == "0007"
+        assert revision.scalar(text("select version_num from alembic_version")) == "0008"
         assert revision.scalar(text("PRAGMA foreign_keys")) == 1
     finally:
         revision.close()
@@ -162,6 +162,30 @@ async def test_partial_ingestion_cached_refreshes_and_capped_totals(catalog):
         session.details.clear()
     assert repo.stats()["job_discoveries"] == 3
     assert repo.job(1)["description"] == "Complete job description."
+
+
+@pytest.mark.asyncio
+async def test_ingestion_rejects_encoded_provenance_before_normalizing_search_and_details(catalog):
+    repo, path = catalog
+    url = "https://%68iringant.ai/jobs/fixture"
+    marker = "SYNTHETIC_RESTRICTED_INGESTION_11I"
+
+    class Search(MockSearch):
+        async def search_page(self, filters, offset):
+            return {"jobs": [sample("search-denied", source_url=url, description=marker),
+                             sample("detail-denied"), sample("allowed")], "total": 3, "offset": offset}
+
+        async def get_job(self, slug):
+            if slug == "detail-denied":
+                return Job(slug, "freehire_mcp", sample(slug, provider_metadata={"listing_url": url}, description=marker))
+            assert slug == "allowed"
+            return await super().get_job(slug)
+
+    config = IngestionConfig(roles=["AI Engineer"], page_size=3, remote_india=False)
+    run = await execute_ingestion(repo, Search(), config, repo.start_run(config.model_dump()))
+    assert (run["inserted"], run["failed"]) == (1, 2)
+    assert set(repo.existing(["allowed", "search-denied", "detail-denied"])) == {"allowed"}
+    assert marker.encode() not in path.read_bytes()
 
 
 @pytest.mark.asyncio

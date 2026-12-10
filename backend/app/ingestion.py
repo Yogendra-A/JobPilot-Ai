@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_vali
 from sqlalchemy.exc import IntegrityError
 
 from .config import PROJECT_ROOT
+from .discovery_policy import Provider, RestrictedPersistence, require_capability, require_job_persistence
 from .job_normalization import CITY_ALIASES, clean, normalize_city, normalize_job, now_utc, timestamp
 from .job_repository import JobRepository
 from .mcp.freehire_client import FreehireAuthenticationError, FreehireError
@@ -127,7 +128,9 @@ async def verify_vacancies(repository: JobRepository, session: SearchSession, sl
 
 async def execute_ingestion(
     repository: JobRepository, session: SearchSession, config: IngestionConfig, run_id: int,
+    *, provider: Provider = "freehire",
 ) -> dict[str, Any]:
+    require_capability(provider, "persistent_ingestion")
     started = perf_counter()
     errors: list[str] = []
     queries: list[dict[str, Any]] = []
@@ -175,6 +178,13 @@ async def execute_ingestion(
                         slug = clean(row.get("slug")) if isinstance(row, dict) else None
                         if not slug or len(slug) > 512:
                             counts["failed"] += 1
+                            continue
+                        try:
+                            require_job_persistence(row)
+                        except RestrictedPersistence as exc:
+                            counts["failed"] += 1
+                            if exc.message not in errors:
+                                errors.append(exc.message)
                             continue
                         preview = normalize_job(row, extra_cities=config.cities)
                         if not _matches_geography(preview, filters):
@@ -229,12 +239,24 @@ async def execute_ingestion(
                 elif isinstance(detail, BaseException):
                     raise detail
                 elif isinstance(detail, Job):
+                    try:
+                        require_job_persistence(detail.data)
+                    except RestrictedPersistence as exc:
+                        counts["failed"] += 1
+                        if exc.message not in errors:
+                            errors.append(exc.message)
+                        continue
                     payload = {**payload, **{key: value for key, value in detail.data.items() if value is not None}}
                 normalized = normalize_job(payload, extra_cities=config.cities)
                 try:
                     _, inserted = await asyncio.to_thread(
                         repository.save_discovery, run_id, slug, normalized, hit_queries[slug], detail=isinstance(detail, Job),
                     )
+                except RestrictedPersistence as exc:
+                    counts["failed"] += 1
+                    if exc.message not in errors:
+                        errors.append(exc.message)
+                    continue
                 except IntegrityError:
                     counts["failed"] += 1
                     if "A job record failed database integrity validation." not in errors:

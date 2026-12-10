@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, Query, Response
 
 from .candidate_api import PrivateRoute, Store
 from .candidate_store import CandidateError
+from .discovery_policy import RestrictedPersistence
 from .jobs_api import PageLimit, PageOffset, Repository
 from .matching.store import MatchStore
 from .tracker_models import CSVConfirm, CSVInput, Contact, Create, Edit, FollowUp, Material, Note, Priority, Stage, Status, TrackerSettings, Transition
@@ -89,6 +90,9 @@ def import_confirm(tracker: Pipeline, request: CSVConfirm):
         plan, values = csv_plan(tracker, db, request.csv)
         if plan["preview_id"] != request.preview_id:
             raise CandidateError("csv_preview_changed", 409)
+        for row in plan["rows"]:
+            if row.get("code") == "restricted_provider_persistence":
+                raise RestrictedPersistence(row["error"])
         if plan["submissions"] and not request.confirm_submissions:
             raise CandidateError("submission_confirmation_required", 422)
         ids = [tracker.create_in(db, row)["id"] for row in values]

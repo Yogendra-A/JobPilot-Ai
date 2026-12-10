@@ -10,6 +10,7 @@ from sqlalchemy import func, insert, select, update
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from ..candidate_store import CandidateError, CandidateStore
+from ..discovery_policy import require_job_persistence
 from ..job_normalization import folded, location_parts, now_utc
 from ..schema_v1 import companies, jobs
 from ..schema_v3 import match_assessments, match_run_jobs, match_runs
@@ -92,6 +93,7 @@ class MatchStore:
             )).mappings().one_or_none()
 
     def evaluate(self, job: dict, now: datetime) -> tuple[dict, bool]:
+        require_job_persistence(job)
         snapshot = self.snapshot(job, now)
         existing = self._lookup(job, snapshot)
         if existing is not None:
@@ -124,6 +126,8 @@ class MatchStore:
                 raise CandidateError("job_not_found", 404)
             if max_jobs is not None and len(targets) > max_jobs:
                 raise CandidateError("match_batch_limit_exceeded", 422)
+            for job in targets:
+                require_job_persistence(job)
             run_id = connection.scalar(insert(match_runs).values(
                 started_at=now_utc(), status="running", algorithm_version=ALGORITHM,
                 rule_version=self.rules.version, candidate_version=self.candidate.version,

@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { NavLink, Link, Outlet, Route, Routes, useLocation } from 'react-router-dom'
-import { LayoutDashboard, BriefcaseBusiness, Sparkles, ClipboardCheck, CircleSlash2, FileText, UserRound, History, Settings2, Compass, PanelLeftClose, PanelLeftOpen, Moon, Sun, ChevronRight, Plus, Database, Menu, FilePenLine } from 'lucide-react'
+import { LayoutDashboard, BriefcaseBusiness, Sparkles, ClipboardCheck, CircleSlash2, FileText, UserRound, History, Settings2, Compass, PanelLeftClose, PanelLeftOpen, Moon, Sun, ChevronRight, Plus, Database, Menu, FilePenLine, FileSpreadsheet } from 'lucide-react'
 import { api, type Connection } from './api'
 import { Badge, Button, Empty, Loading } from './ui'
 const OverviewPage = lazy(() => import('./overview').then(module=>({default:module.OverviewPage})))
@@ -10,15 +10,17 @@ const AutomationPage = lazy(() => import('./automation').then(module=>({default:
 const NotificationsPage = lazy(() => import('./automation').then(module=>({default:module.NotificationsPage})))
 const TrackerPage = lazy(() => import('./tracker').then(module=>({default:module.TrackerPage})))
 const ApplicationPage = lazy(() => import('./applications').then(module=>({default:module.ApplicationPage})))
+const DiscoveryPage = lazy(() => import('./discovery').then(module=>({default:module.DiscoveryPage})))
+const SourcesPage = lazy(() => import('./sources').then(module=>({default:module.SourcesPage})))
 import { Explorer, JobDetail } from './jobs'
 import { Decisions } from './decisions'
 import { ResumePage, ProfilePage } from './candidate'
 import { HistoryPage, SettingsPage } from './settings'
 
 const navigation=[
-  {section:'WORKSPACE',items:[['/','Overview',LayoutDashboard],['/jobs','Job Explorer',BriefcaseBusiness],['/recommendations','Recommendations',Sparkles],['/review','Manual Review',ClipboardCheck],['/skipped','Skipped Jobs',CircleSlash2],['/applications','Application Assistant',FilePenLine],['/tracker','Applications',ClipboardCheck],['/research','Recruiter Discovery',UserRound]]},
+  {section:'WORKSPACE',items:[['/','Overview',LayoutDashboard],['/jobs','Job Explorer',BriefcaseBusiness],['/sources','Job Sources',FileSpreadsheet],['/recommendations','Recommendations',Sparkles],['/review','Manual Review',ClipboardCheck],['/skipped','Skipped Jobs',CircleSlash2],['/applications','Application Assistant',FilePenLine],['/tracker','Applications',ClipboardCheck],['/research','Recruiter Discovery',UserRound]]},
   {section:'CANDIDATE',items:[['/resumes','Resumes',FileText],['/profile','Candidate Profile',UserRound]]},
-  {section:'OPERATIONS',items:[['/history','Search History',History],['/settings','Settings',Settings2],['/automation','Automation',Settings2],['/notifications','Notifications',ClipboardCheck]]},
+  {section:'OPERATIONS',items:[['/discovery','Discovery Agents',Compass],['/history','Search History',History],['/settings','Settings',Settings2],['/automation','Automation',Settings2],['/notifications','Notifications',ClipboardCheck]]},
 ] as const
 
 export function useConnection() {
@@ -59,6 +61,8 @@ export function App() {
     <Route path="recommendations" element={<Decisions mode="recommendations"/>}/><Route path="review" element={<Decisions mode="review"/>}/>
     <Route path="skipped" element={<Decisions mode="skipped"/>}/><Route path="resumes" element={<ResumePage/>}/>
     <Route path="profile" element={<ProfilePage/>}/><Route path="history" element={<HistoryPage/>}/><Route path="history/:id" element={<HistoryPage/>}/>
+    <Route path="discovery" element={<DiscoveryPage/>}/>
+    <Route path="sources" element={<SourcesPage/>}/>
     <Route path="research" element={<ResearchPage/>}/><Route path="automation" element={<AutomationPage/>}/><Route path="notifications" element={<NotificationsPage/>}/><Route path="tracker" element={<TrackerPage/>}/><Route path="tracker/:id" element={<TrackerPage/>}/><Route path="applications" element={<ApplicationPage/>}/><Route path="settings" element={<SettingsPage/>}/><Route path="*" element={<Empty title="Page not found"><Link to="/">Go to Overview</Link></Empty>}/>
   </Route></Routes>
 }

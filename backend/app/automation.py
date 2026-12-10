@@ -13,6 +13,7 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from .candidate_store import CandidateStore, stored_search_preferences
 from .config import PROJECT_ROOT, get_settings
 from .database import IngestionBusy, ingestion_lock
+from .discovery_policy import Provider, require_capability
 from .ingestion import configured_ingestion, execute_ingestion
 from .job_normalization import now_utc
 from .matching.store import MatchStore
@@ -240,7 +241,10 @@ class Automation:
                                          task["kind"],task["name"],f'{task["company"]}: {task["due"]}',f'/tracker/{task["application_id"]}')
         return count
 
-    async def run(self, kind, trigger="manual", schedule_id=None, bounded=False, now=None):
+    async def run(self, kind, trigger="manual", schedule_id=None, bounded=False, now=None, *, provider: Provider = "freehire"):
+        if kind == "discovery" or provider != "freehire":
+            require_capability(provider, "scheduled_execution" if trigger == "scheduled" or schedule_id is not None
+                               else "persistent_ingestion")
         now = now or datetime.now(timezone.utc)
         started = perf_counter()
         with ingestion_lock(self.path.with_suffix(".automation.db")):

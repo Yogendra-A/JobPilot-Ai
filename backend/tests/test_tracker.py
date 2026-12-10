@@ -1,11 +1,17 @@
 from datetime import datetime, timezone
+from contextlib import closing
+from pathlib import Path
+import sqlite3
 
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
 from backend.app.candidate_store import CandidateError
+from backend.app.backups import Backups
+from backend.app.discovery_policy import RestrictedPersistence, require_job_persistence
 from backend.app.jobs_api import get_repository
+from backend.app.job_normalization import normalize_job, web_url
 from backend.app.job_repository import JobRepository
 from backend.app.main import app
 from backend.app.schema_v2 import resume_blobs, resumes
@@ -64,6 +70,110 @@ def test_manual_catalog_duplicates_and_snapshot(tracker):
     timeline = tracker.timeline(job["id"], 30, 0)["items"]
     assert timeline[0]["kind"] == "correction" and timeline[0]["previous_status"] == "APPLIED"
     assert any(event["kind"] == "application_submitted" for event in timeline)
+
+
+@pytest.mark.parametrize("record", [
+    {"provider": "HIRINGANT"}, {"source": "HiringAnt MCP Public"}, {"slug": "Hiring-Ant:synthetic"},
+    {"metadata": {"provider_id": "hiringant/synthetic"}},
+    {"provenance": {"provider": "HiringAnt Jobs"}},
+    {"application_url": "https://WWW.HIRINGANT.AI.:443/JOBS/apply/synthetic?ref=manual"},
+    {"source_url": "https://api.hiringant.ai/v1/%6Aobs/synthetic"},
+    {"application_url": "https://%68iringant.ai/jobs/apply/synthetic"},
+    {"application_url": "https://%77ww.hiringant%2Eai.:443/%6Aobs/apply/synthetic"},
+    {"application_url": "https://hiringant\u3002ai/jobs/synthetic"},
+    {"metadata": {"provider_id": "//%68iringant.ai/job/synthetic"}},
+    {"source": "//%68iringant.ai/jobs/synthetic?next=https://example.invalid"},
+    {"source": "hiringant.ai/jobs/synthetic?next=https://example.invalid"},
+])
+def test_restricted_structured_provenance(record):
+    with pytest.raises(RestrictedPersistence):
+        require_job_persistence(record)
+
+
+@pytest.mark.parametrize("url", [
+    "https://example.invalid@hiringant.ai/jobs/synthetic",
+    "https://%2fhiringant.ai/jobs/synthetic",
+    "https:///hiringant.ai/jobs/synthetic",
+    "https://hiringant.ai:99999/jobs/synthetic",
+    "https://hiringant.ai:/jobs/synthetic",
+    "https://hiringant.ai\\jobs/synthetic",
+    "https://hiringant..ai/jobs/synthetic",
+    "https://[::1]example.invalid/jobs/synthetic",
+    "http:443",
+    "https://fixture host.invalid/apply",
+])
+def test_invalid_structured_authority_is_rejected(url):
+    with pytest.raises(RestrictedPersistence, match="restricted_provider_persistence") as denied:
+        require_job_persistence({"application_url": url})
+    assert "invalid or ambiguous authority" in denied.value.message
+    assert web_url(url) is None
+
+
+@pytest.mark.parametrize("url", [
+    "https://hiringant.ai.example.invalid/jobs/synthetic",
+    "https://example.invalid/jobs/hiringant.ai",
+    "https://%65xample.invalid/jobs/synthetic",
+    "https://freehire.me/jobs/synthetic",
+    "http://[::1]:8000/jobs/synthetic",
+])
+def test_legitimate_structured_urls_remain_allowed(url):
+    require_job_persistence({"source": "Manual", "application_url": url, "description": "HiringAnt is ordinary text."})
+    assert web_url(url) == url
+
+
+@pytest.mark.parametrize("prefix", ["https://", "//", ""])
+def test_tracker_accepts_structured_source_with_nested_url_in_query(tracker, prefix):
+    source = prefix + "jobs.example.invalid/open?region=india&next=https://freehire.me#role"
+    listing = "https://freehire.me/jobs/synthetic?region=india&next=https://example.invalid"
+    assert create(tracker, source=source, application_url=listing)["source"] == source
+    assert normalize_job({"source": "freehire_mcp", "apply_url": listing})["application_url"] == listing
+    assert web_url(source) == (source if prefix == "https://" else None)
+
+
+@pytest.mark.parametrize("url", [
+    "https://www.hiringant.ai/jobs/apply/audit-synthetic",
+    "https://%68iringant.ai/jobs/apply/audit-synthetic",
+    "https://%2fexample.invalid/jobs/apply/audit-synthetic",
+    "https://example.invalid@hiringant.ai/jobs/apply/audit-synthetic",
+])
+def test_restricted_tracker_roundtrip_never_reaches_sqlite_csv_or_backup(store, monkeypatch, url):
+    repository = JobRepository(store.engine)
+    monkeypatch.setitem(app.dependency_overrides, get_repository, lambda: repository)
+    marker = "SYNTHETIC_HIRINGANT_REMEDIATION_SENTINEL"
+    path = "/api/applications"
+    manual = {"title": "Fictional Analyst", "company": "Fixture Company", "source": "Manual",
+              "description": "Python and software engineering. HiringAnt is just text here.",
+              "application_url": "https://hiringant.ai.example.invalid/jobs/synthetic"}
+    with TestClient(app, base_url="http://127.0.0.1:8000", client=("127.0.0.1", 62000)) as client:
+        assert client.post(path, json={"job_id": 1}).status_code == 201
+        good = client.post(path, json=manual)
+        assert good.status_code == 201
+        row = good.json()
+        for fields in ({"source": "HiRiNg AnT Jobs"}, {"source": "Manual", "application_url": url}):
+            denied = client.post(path, json={**manual, **fields, "description": marker, "allow_duplicate": True})
+            assert denied.status_code == 422
+        denied = client.patch(f'{path}/{row["id"]}', json={"revision": row["revision"], "application_url": url,
+                                                             "title": "Must not apply", "description": marker})
+        assert denied.status_code == 422
+        current = client.get(f'{path}/{row["id"]}').json()
+        assert current["revision"] == row["revision"] and current["title"] == row["title"]
+        csv = f"company,title,source,application_url,description\nExample,Approved row,Manual,,safe\nExample,Restricted,Manual,{url},{marker}\n"
+        preview = client.post(path+"/import/preview", json={"csv": csv}).json()
+        assert preview["ready"] == 1 and preview["rows"][1]["code"] == "restricted_provider_persistence"
+        denied = client.post(path+"/import/confirm", json={"csv": csv, "preview_id": preview["preview_id"], "confirm": True})
+        assert denied.status_code == 422 and denied.json()["detail"]["code"] == "restricted_provider_persistence"
+        assert client.get(path).json()["total"] == 2
+        assert marker not in client.get(path+"/export").text
+    run = repository.start_run({})
+    with pytest.raises(RestrictedPersistence):
+        repository.save_discovery(run, "catalog-synthetic",
+                                  normalize_job({"description": marker}) | {"application_url": url}, [0], detail=False)
+    db = Path(store.engine.url.database)
+    backups = Backups(db, db.parent / "policy-backups")
+    snapshot = backups.resolve(backups.create()["name"])
+    for filename in (db, snapshot):
+        with closing(sqlite3.connect(filename.as_uri() + "?mode=ro", uri=True)) as connection:
+            assert all(marker not in line for line in connection.iterdump())
 
 
 def test_deadlines_time_zone_rounds_and_tasks(tracker):
